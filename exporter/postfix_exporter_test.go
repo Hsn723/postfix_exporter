@@ -1,6 +1,8 @@
 package exporter
 
 import (
+	"cmp"
+	"slices"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -30,6 +32,7 @@ type args struct {
 	expiredCount               int
 	saslFailedCount            int
 	outgoingTLS                int
+	smtpTLSConnects            []testCounterMetric
 	smtpdMessagesProcessed     int
 	smtpMessagesProcessed      int
 	smtpDeferred               int
@@ -68,6 +71,7 @@ func testPostfixExporter_CollectFromLogline(t *testing.T, tt testCase) {
 	assertCounterEquals(t, e.qmgrExpires, tt.args.expiredCount, "Wrong number of qmgr expired lines counted")
 	assertCounterEquals(t, e.smtpdSASLAuthenticationFailures, tt.args.saslFailedCount, "Wrong number of Sasl counter counted")
 	assertCounterEquals(t, e.smtpTLSConnects, tt.args.outgoingTLS, "Wrong number of TLS connections counted")
+	assertCounterVecMetricsEquals(t, e.smtpTLSConnects, tt.args.smtpTLSConnects, "Wrong number of TLS connections counted")
 	assertCounterEquals(t, e.smtpdProcesses, tt.args.smtpdMessagesProcessed, "Wrong number of smtpd messages processed")
 	assertCounterEquals(t, e.smtpProcesses, tt.args.smtpMessagesProcessed, "Wrong number of smtp messages processed")
 	assertCounterEquals(t, e.smtpDeferredDSN, tt.args.smtpDeferred, "Wrong number of smtp deferred")
@@ -188,6 +192,66 @@ func TestPostfixExporter_CollectFromLogline(t *testing.T) {
 				saslFailedCount:        0,
 				outgoingTLS:            2,
 				smtpdMessagesProcessed: 0,
+				smtpTLSConnects: []testCounterMetric{
+					{
+						Label: []*io_prometheus_client.LabelPair{
+							{
+								Name:  new("trust"),
+								Value: new("Verified"),
+							},
+							{
+								Name:  new("protocol"),
+								Value: new("TLSv1.3"),
+							},
+							{
+								Name:  new("cipher"),
+								Value: new("TLS_AES_256_GCM_SHA384"),
+							},
+							{
+								Name:  new("secret_bits"),
+								Value: new("256"),
+							},
+							{
+								Name:  new("algorithm_bits"),
+								Value: new("256"),
+							},
+							{
+								Name:  new("key_exchange"),
+								Value: new("X25519"),
+							},
+						},
+						CounterValue: 1,
+					},
+					{
+						Label: []*io_prometheus_client.LabelPair{
+							{
+								Name:  new("trust"),
+								Value: new("Verified"),
+							},
+							{
+								Name:  new("protocol"),
+								Value: new("TLSv1.2"),
+							},
+							{
+								Name:  new("cipher"),
+								Value: new("ECDHE-RSA-AES256-GCM-SHA384"),
+							},
+							{
+								Name:  new("secret_bits"),
+								Value: new("256"),
+							},
+							{
+								Name:  new("algorithm_bits"),
+								Value: new("256"),
+							},
+							{
+								Name:  new("key_exchange"),
+								Value: new(""),
+							},
+						},
+						CounterValue: 1,
+					},
+				},
 			},
 		},
 		{
@@ -462,12 +526,27 @@ func assertCounterVecMetricsEquals(t *testing.T, counter *prometheus.CounterVec,
 		counter.Collect(metricsChan)
 		close(metricsChan)
 	}()
+	sortLabels := func(labels []*io_prometheus_client.LabelPair) []*io_prometheus_client.LabelPair {
+		sorted := slices.Clone(labels)
+		slices.SortFunc(sorted, func(a, b *io_prometheus_client.LabelPair) int {
+			return cmp.Compare(a.GetName(), b.GetName())
+		})
+		return sorted
+	}
+	normalizedExpected := make([]testCounterMetric, len(expected))
+	for i, e := range expected {
+		normalizedExpected[i] = testCounterMetric{
+			Label:        sortLabels(e.Label),
+			CounterValue: e.CounterValue,
+		}
+	}
+	expected = normalizedExpected
 	var res []testCounterMetric
 	for metric := range metricsChan {
 		metricDto := io_prometheus_client.Metric{}
 		_ = metric.Write(&metricDto)
 		cm := testCounterMetric{
-			Label:        metricDto.Label,
+			Label:        sortLabels(metricDto.Label),
 			CounterValue: *metricDto.Counter.Value,
 		}
 		res = append(res, cm)

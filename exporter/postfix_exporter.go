@@ -115,7 +115,7 @@ var (
 	qmgrExpiredLine                     = regexp.MustCompile(`:.*, status=(expired|force-expired), returned to sender`)
 	statusLine                          = regexp.MustCompile(`, status=(\w+) `)
 	smtpDSNLine                         = regexp.MustCompile(`, dsn=(\d\.\d+\.\d+)`)
-	smtpTLSLine                         = regexp.MustCompile(`^(\S+) TLS connection established to \S+: (\S+) with cipher (\S+) \((\d+)/(\d+) bits\)`)
+	smtpTLSLine                         = regexp.MustCompile(`^(\S+) TLS connection established to \S+: (\S+) with cipher (\S+) \((\d+)/(\d+) bits\)(?: key-exchange )?(\S+)?`)
 	smtpConnectionTimedOut              = regexp.MustCompile(`^connect\s+to\s+(.*)\[(.*)\]:(\d+):\s+(Connection timed out)$`)
 	smtpConnectionRefused               = regexp.MustCompile(`connect\s+to\s+(.*)\[(.*)\]:(\d+):\s+(Connection refused)$`)
 	smtpdFCrDNSErrorsLine               = regexp.MustCompile(`^warning: hostname \S+ does not resolve to address `)
@@ -548,7 +548,7 @@ func (e *PostfixExporter) init() {
 				Help:        "Total number of outgoing TLS connections.",
 				ConstLabels: constLabels,
 			},
-			[]string{"trust", "protocol", "cipher", "secret_bits", "algorithm_bits"})
+			[]string{"trust", "protocol", "cipher", "secret_bits", "algorithm_bits", "key_exchange"})
 		e.smtpDeferreds = prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace:   "postfix",
 			Name:        "smtp_deferred_messages_total",
