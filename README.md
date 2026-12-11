@@ -87,6 +87,31 @@ For instance, for the above `master.cf` example postfix_exporter should be calle
                    --postfix.smtp_service_label encrypt
 ```
 
+## Reading the local queue from a non-root container
+
+On a Linux host running Postfix, mount the queue's `public` directory read-only
+and give the exporter the numeric GID of Postfix's `setgid_group`. Mounting the
+directory lets the exporter reconnect if Postfix recreates the `showq` socket.
+
+```sh
+queue_directory=$(postconf -h queue_directory)
+postdrop_gid=$(getent group "$(postconf -h setgid_group)" | cut -d: -f3)
+docker run --rm --user 65532:65532 --group-add "$postdrop_gid" \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --mount "type=bind,src=$queue_directory/public,dst=/var/spool/postfix/public,readonly" \
+  -p 127.0.0.1:9154:9154 ghcr.io/hsn723/postfix_exporter:0.21.3 \
+  --no-postfix.logfile_must_exist
+```
+
+In another terminal, check that the exporter can read the socket:
+
+```sh
+curl -fsS http://127.0.0.1:9154/metrics | grep '^postfix_up{path="unix:///var/spool/postfix/public/showq"} 1$'
+```
+
+This exports queue metrics. For log-derived metrics, also configure a readable
+[log source](#events-from-log-file).
+
 ## (experimental) Connecting to remote showq instances
 
 Instead of connecting to a local socket to extract metrics from a local showq instance, postfix_exporter can connect to a remote showq instance via TCP. Exposing a TCP port for the showq service can be dangerous and extreme caution must be taken to avoid unintentional/unauthorized access to showq, as this will expose sensitive information.
