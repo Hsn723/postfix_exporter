@@ -87,30 +87,19 @@ For instance, for the above `master.cf` example postfix_exporter should be calle
                    --postfix.smtp_service_label encrypt
 ```
 
-## Reading the local queue from a non-root container
+## Reading the local queue without root
 
-On a Linux host running Postfix, mount the queue's `public` directory read-only
-and give the exporter the numeric GID of Postfix's `setgid_group`. Mounting the
-directory lets the exporter reconnect if Postfix recreates the `showq` socket.
+For queue metrics, the exporter needs access to Postfix's `public/showq` socket
+regardless of which log source you use. On a typical installation, add the
+exporter user to the group shown by `postconf -h setgid_group` (usually
+`postdrop`) and restart the exporter.
 
-```sh
-queue_directory=$(postconf -h queue_directory)
-postdrop_gid=$(getent group "$(postconf -h setgid_group)" | cut -d: -f3)
-docker run --rm --user 65532:65532 --group-add "$postdrop_gid" \
-  --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --mount "type=bind,src=$queue_directory/public,dst=/var/spool/postfix/public,readonly" \
-  -p 127.0.0.1:9154:9154 ghcr.io/hsn723/postfix_exporter:0.21.3 \
-  --no-postfix.logfile_must_exist
-```
+If `postconf -h queue_directory` reports a directory other than
+`/var/spool/postfix`, set `--postfix.showq_path` to the full path to
+`public/showq` under that directory.
 
-In another terminal, check that the exporter can read the socket:
-
-```sh
-curl -fsS http://127.0.0.1:9154/metrics | grep '^postfix_up{path="unix:///var/spool/postfix/public/showq"} 1$'
-```
-
-This exports queue metrics. For log-derived metrics, also configure a readable
-[log source](#events-from-log-file).
+Check `/metrics` for `postfix_up` with the socket's path. A value of `1` means
+the exporter can read the queue. Access to the log source is separate.
 
 ## (experimental) Connecting to remote showq instances
 
