@@ -87,6 +87,20 @@ For instance, for the above `master.cf` example postfix_exporter should be calle
                    --postfix.smtp_service_label encrypt
 ```
 
+## Reading the local queue without root
+
+For queue metrics, the exporter needs access to Postfix's `public/showq` socket
+regardless of which log source you use. On a typical installation, add the
+exporter user to the group shown by `postconf -h setgid_group` (usually
+`postdrop`) and restart the exporter.
+
+If `postconf -h queue_directory` reports a directory other than
+`/var/spool/postfix`, set `--postfix.showq_path` to the full path to
+`public/showq` under that directory.
+
+Check `/metrics` for `postfix_up` with the socket's path. A value of `1` means
+the exporter can read the queue. Access to the log source is separate.
+
 ## (experimental) Connecting to remote showq instances
 
 Instead of connecting to a local socket to extract metrics from a local showq instance, postfix_exporter can connect to a remote showq instance via TCP. Exposing a TCP port for the showq service can be dangerous and extreme caution must be taken to avoid unintentional/unauthorized access to showq, as this will expose sensitive information.
