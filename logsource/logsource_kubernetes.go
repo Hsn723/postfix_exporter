@@ -273,7 +273,7 @@ func (s *KubernetesLogSource) initializeLogStream(ctx context.Context) error {
 	}
 	newStream, err := getContainerLogStream(ctx, s.namespace, s.podName, s.containerName, s.clientset)
 	if err != nil {
-		return fmt.Errorf("failed to initialize log stream for pod %s container %s: %v", s.podName, s.containerName, err)
+		return fmt.Errorf("%w: failed to initialize log stream for pod %s container %s: %v", ErrLogStreamUnavailable, s.podName, s.containerName, err)
 	}
 	s.logStream = newStream
 	return nil

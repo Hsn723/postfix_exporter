@@ -39,6 +39,11 @@ func (LogSourceFactoryDefaults) Watchdog(context.Context) bool {
 }
 func (LogSourceFactoryDefaults) requireEmbed() {}
 
+// ErrLogStreamUnavailable is returned by Read when a log source cannot reach its
+// log stream for now (an API server restarting, say). The caller may call Read
+// again later: the source reopens its stream on the next call.
+var ErrLogStreamUnavailable = errors.New("log stream unavailable")
+
 type LogSourceCloser interface {
 	io.Closer
 	LogSource

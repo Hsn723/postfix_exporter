@@ -15,12 +15,14 @@ package exporter
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/hsn723/postfix_exporter/logsource"
 	"github.com/hsn723/postfix_exporter/showq"
@@ -835,6 +837,12 @@ func (e *PostfixExporter) Describe(ch chan<- *prometheus.Desc) {
 	e.postscreenAccessList.Describe(ch)
 }
 
+// The delays between two attempts to reopen an unavailable log source.
+var (
+	logSourceMinRetryDelay = time.Second
+	logSourceMaxRetryDelay = time.Minute
+)
+
 func (e *PostfixExporter) StartMetricCollection(ctx context.Context) {
 	if e.logSrc == nil {
 		return
@@ -843,14 +851,29 @@ func (e *PostfixExporter) StartMetricCollection(ctx context.Context) {
 	gauge := e.postfixUp.WithLabelValues(e.logSrc.Path())
 	defer gauge.Set(0)
 
+	retryDelay := logSourceMinRetryDelay
 	for {
 		line, err := e.logSrc.Read(ctx)
 		if err != nil {
+			if errors.Is(err, logsource.ErrLogStreamUnavailable) && ctx.Err() == nil {
+				// The stream is reopened on the next Read: wait, then try again, instead of
+				// leaving the log source unread until the exporter restarts.
+				gauge.Set(0)
+				slog.Warn("Log source unavailable, retrying.", "source", e.logSrc.Path(), "error", err.Error(), "retry_in", retryDelay)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(retryDelay):
+				}
+				retryDelay = min(retryDelay*2, logSourceMaxRetryDelay)
+				continue
+			}
 			if err != logsource.SystemdNoMoreEntries {
 				slog.Error("Couldn't read log source.", "source", e.logSrc.Path(), "error", err.Error())
 				return
 			}
 		}
+		retryDelay = logSourceMinRetryDelay
 		e.CollectFromLogLine(line)
 		gauge.Set(1)
 	}
