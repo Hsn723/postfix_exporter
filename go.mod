@@ -41,7 +41,7 @@ require (
 	github.com/go-openapi/jsonpointer v1.0.4 // indirect
 	github.com/go-openapi/jsonreference v1.0.4 // indirect
 	github.com/go-openapi/swag v0.30.0 // indirect
-	github.com/go-openapi/swag/cmdutils v0.30.0 // indirect
+	github.com/go-openapi/swag/cmdutils v0.30.1 // indirect
 	github.com/go-openapi/swag/conv v0.30.0 // indirect
 	github.com/go-openapi/swag/fileutils v0.30.0 // indirect
 	github.com/go-openapi/swag/jsonutils v0.30.0 // indirect
