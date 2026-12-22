@@ -15,7 +15,7 @@ permissions:
   security-events: write
 jobs:
   verify:
-    uses: hsn723/actions/.github/workflows/verify.yml@c50290a364a03bbea5489416c230ffd60e1dbbe8 # v1.0.53
+    uses: hsn723/actions/.github/workflows/verify.yml@043fea620b85fd1cd7c35b13981847839afc1b06 # v1.0.54
     secrets: inherit
     with:
       lint-pre: |
