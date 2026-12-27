@@ -34,6 +34,7 @@ type SystemdJournal interface {
 	Next() (uint64, error)
 	SeekTail() error
 	PreviousSkip(skip uint64) (uint64, error)
+	SeekRealtimeUsec(usec uint64) error
 	Wait(timeout time.Duration) int
 }
 
@@ -54,13 +55,27 @@ func NewSystemdLogSource(j SystemdJournal, path, unit, slice string) (*SystemdLo
 		return nil, err
 	}
 
-	// Start at end of journal
-	if err := logSrc.journal.SeekTail(); err != nil {
+	if err := logSrc.seekEnd(); err != nil {
 		logSrc.journal.Close()
 		return nil, err
 	}
 
 	return logSrc, nil
+}
+
+// seekEnd positions the journal so that Next only returns new entries.
+func (s *SystemdLogSource) seekEnd() error {
+	if err := s.journal.SeekTail(); err != nil {
+		return err
+	}
+	// Next does not advance from the tail, so step back to the last entry.
+	n, err := s.journal.PreviousSkip(1)
+	if err != nil || n > 0 {
+		return err
+	}
+	// No matching entry yet: there is no last entry to step back to, so
+	// start from the current time.
+	return s.journal.SeekRealtimeUsec(uint64(timeNow().UnixMicro()))
 }
 
 func (s *SystemdLogSource) Close() error {
@@ -72,36 +87,26 @@ func (s *SystemdLogSource) Path() string {
 }
 
 func (s *SystemdLogSource) Read(ctx context.Context) (string, error) {
-	// wait for any changes in any journal file
-	r := s.journal.Wait(10 * time.Second) // max wait 10 seconds
-	if r < 0 {
-		s.journal.Close()
-		return "", fmt.Errorf("sd_journal.wait returned %d", r)
-	}
-	if r == sdjournal.SD_JOURNAL_INVALIDATE {
-		// the first wait call seems to initialize the watch and results always in INVALIDATE
-		// seek again to the end of the journal
-		if err := s.journal.SeekTail(); err != nil {
-			return "", err
-		}
-		// go back to the last entry, so that next() will advance the pointer to the new entry
-		_, err := s.journal.PreviousSkip(1)
-		if err != nil {
-			return "", err
-		}
-	} else if r == sdjournal.SD_JOURNAL_NOP {
-		// wait timed out without any changes in the journal
-		return "", SystemdNoMoreEntries
-	}
-
+	// One wake-up can stand for many new entries, so read what is already
+	// there before waiting for more.
 	c, err := s.journal.Next()
 	if err != nil {
 		return "", err
 	}
 	if c == 0 {
-		// we might get triggered by journal changes, which are unrelated to our matches (unit)
-		// in that case, we are still at the end of the journal, but no new entry has been added for us
-		return "", SystemdNoMoreEntries
+		// wait for any changes in any journal file
+		if r := s.journal.Wait(10 * time.Second); r < 0 { // max wait 10 seconds
+			s.journal.Close()
+			return "", fmt.Errorf("sd_journal.wait returned %d", r)
+		}
+		c, err = s.journal.Next()
+		if err != nil {
+			return "", err
+		}
+		if c == 0 {
+			// the wait timed out, or the change did not add an entry matching our unit
+			return "", SystemdNoMoreEntries
+		}
 	}
 
 	e, err := s.journal.GetEntry()
