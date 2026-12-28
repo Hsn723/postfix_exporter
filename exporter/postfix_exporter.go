@@ -39,7 +39,7 @@ type PostfixExporter struct {
 	smtpConnectionRefused  prometheus.Counter
 	// same as smtpProcesses{status=deferred}, kept for compatibility
 	smtpStatusDeferred prometheus.Counter
-	// should be the same as smtpProcesses{status=deferred}, kept for compatibility, but this doesn't work !
+	// same as smtpProcesses{status=deferred}, kept for compatibility
 	smtpDeferreds prometheus.Counter
 
 	smtpdSASLAuthenticationFailures prometheus.Counter
@@ -167,6 +167,8 @@ func (e *PostfixExporter) collectCleanupLog(line, remainder, level string) {
 		e.cleanupProcesses.Inc()
 	case strings.Contains(remainder, ": reject: "):
 		e.cleanupRejects.Inc()
+	case strings.HasSuffix(remainder, "message not accepted, try again later"):
+		e.cleanupNotAccepted.Inc()
 	default:
 		e.addToUnsupportedLine(line, "cleanup", level)
 	}
@@ -240,6 +242,7 @@ func (e *PostfixExporter) collectSMTPStatusLog(remainder string, delays []string
 	switch smtpStatusMatches[1] {
 	case "deferred":
 		e.smtpStatusDeferred.Inc()
+		e.smtpDeferreds.Inc()
 		if dsnMatches != nil {
 			e.smtpDeferredDSN.WithLabelValues(dsnMatches[1]).Inc()
 		}

@@ -36,6 +36,7 @@ type args struct {
 	smtpdMessagesProcessed     int
 	smtpMessagesProcessed      int
 	smtpDeferred               int
+	cleanupNotAccepted         int
 	smtpConnectionRefused      int
 	smtpBounced                int
 	smtpDelays                 []testHistogramMetric
@@ -75,6 +76,8 @@ func testPostfixExporter_CollectFromLogline(t *testing.T, tt testCase) {
 	assertCounterEquals(t, e.smtpdProcesses, tt.args.smtpdMessagesProcessed, "Wrong number of smtpd messages processed")
 	assertCounterEquals(t, e.smtpProcesses, tt.args.smtpMessagesProcessed, "Wrong number of smtp messages processed")
 	assertCounterEquals(t, e.smtpDeferredDSN, tt.args.smtpDeferred, "Wrong number of smtp deferred")
+	assertCounterEquals(t, e.smtpDeferreds, tt.args.smtpDeferred, "Wrong number of smtp deferred messages")
+	assertCounterEquals(t, e.cleanupNotAccepted, tt.args.cleanupNotAccepted, "Wrong number of messages not accepted by cleanup")
 	assertCounterEquals(t, e.smtpBouncedDSN, tt.args.smtpBounced, "Wrong number of smtp bounced")
 	assertCounterEquals(t, e.smtpConnectionRefused, tt.args.smtpConnectionRefused, "Wrong number of smtp connection refused")
 	assertCounterEquals(t, e.bounceNonDelivery, tt.args.bounceNonDelivery, "Wrong number of non delivery notifications")
@@ -322,6 +325,38 @@ func TestPostfixExporter_CollectFromLogline(t *testing.T) {
 				smtpDeferred:          1,
 				smtpBounced:           1,
 				bounceNonDelivery:     1,
+			},
+		},
+		{
+			name: "Testing cleanup not accepting a message",
+			args: args{
+				line: []string{
+					"Dec 29 02:54:09 mail postfix/cleanup[7648]: warning: 732BB407C3: header_checks map lookup problem -- message not accepted, try again later",
+				},
+				cleanupNotAccepted: 1,
+			},
+		},
+		{
+			name: "Testing cleanup logging a header with the not accepted text",
+			args: args{
+				line: []string{
+					"Dec 27 15:18:15 mail postfix/cleanup[202]: D6EBC1846E61: warning: header Subject: message not accepted, try again later from local; from=<root@mail.test> to=<b@example.com>",
+				},
+				unsupportedLogEntries: []testCounterMetric{
+					{
+						Label: []*io_prometheus_client.LabelPair{
+							{
+								Name:  stringPtr("level"),
+								Value: stringPtr(""),
+							},
+							{
+								Name:  stringPtr("service"),
+								Value: stringPtr("cleanup"),
+							},
+						},
+						CounterValue: 1,
+					},
+				},
 			},
 		},
 		{
