@@ -8,6 +8,6 @@ permissions:
   contents: read
 jobs:
   lint-test:
-    uses: hsn723/actions/.github/workflows/helm-lint.yml@043fea620b85fd1cd7c35b13981847839afc1b06 # v1.0.54
+    uses: hsn723/actions/.github/workflows/helm-lint.yml@9004e7811841f9445e2a21f78ad655c681fecf8c # v1.0.55
     with:
       helm_extra_set_args: "--set=deployment.extraArgs={--no-postfix.logfile_must_exist}"
