@@ -140,6 +140,8 @@ As pods are remote to the postfix_exporter instance, it is necessary to connect 
 
 If `--kubernetes.namespace` is not specified, by default the namespace in which postfix_exporter runs is used. If postfix_exporter is running out of cluster (ex: locally), the `"default"` namespace is used and a custom kubeconfig location can be specified via `--kubernetes.kubeconfig`.
 
+If a log stream cannot be reopened after several attempts, postfix_exporter stops reading it. Use the `--watchdog` flag to automatically reload log sources when this happens.
+
 For postfix_exporter to be able to follow logs from postfix pods, it must also be given the appropriate RBACs.
 
 For example:

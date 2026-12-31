@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alecthomas/kingpin/v2"
@@ -19,16 +20,25 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 )
 
+// logStreamBackoff defines how opening a log stream is retried (7 attempts over about a minute).
+var logStreamBackoff = wait.Backoff{
+	Duration: time.Second,
+	Factor:   2,
+	Steps:    7,
+}
+
 // A KubernetesLogSource can read lines from Kubernetes pod logs.
 type KubernetesLogSource struct {
 	LogSourceDefaults
 	clientset     *kubernetes.Clientset
+	fuse          *atomic.Bool
 	logStream     containerLogStream
 	namespace     string
 	serviceName   string
@@ -43,7 +53,7 @@ type containerLogStream struct {
 }
 
 // NewKubernetesLogSource creates a new log source that reads from Kubernetes pod logs.
-func NewKubernetesLogSource(ctx context.Context, namespace, serviceName, containerName string, pod corev1.Pod, clientset *kubernetes.Clientset) []*KubernetesLogSource {
+func NewKubernetesLogSource(ctx context.Context, namespace, serviceName, containerName string, pod corev1.Pod, clientset *kubernetes.Clientset, fuse *atomic.Bool) []*KubernetesLogSource {
 	containers := pod.Spec.Containers
 	if containerName != "" {
 		for _, container := range pod.Spec.Containers {
@@ -55,14 +65,14 @@ func NewKubernetesLogSource(ctx context.Context, namespace, serviceName, contain
 	}
 	var logSources []*KubernetesLogSource
 	for _, container := range containers {
-		logSource := createKubernetesLogSource(ctx, namespace, serviceName, container.Name, pod, clientset)
+		logSource := createKubernetesLogSource(ctx, namespace, serviceName, container.Name, pod, clientset, fuse)
 		logSources = append(logSources, logSource)
 	}
 	return logSources
 }
 
-func createKubernetesLogSource(ctx context.Context, namespace, serviceName, containerName string, pod corev1.Pod, clientset *kubernetes.Clientset) *KubernetesLogSource {
-	cls, err := getContainerLogStream(ctx, namespace, pod.Name, containerName, clientset)
+func createKubernetesLogSource(ctx context.Context, namespace, serviceName, containerName string, pod corev1.Pod, clientset *kubernetes.Clientset, fuse *atomic.Bool) *KubernetesLogSource {
+	cls, err := openContainerLogStream(ctx, namespace, pod.Name, containerName, clientset)
 	// Even if we fail to get the log stream now, we can retry later in Read().
 	if err != nil {
 		slog.Error("Failed to get log stream for pod container", "pod", pod.Name, "container", containerName, "error", err)
@@ -70,6 +80,7 @@ func createKubernetesLogSource(ctx context.Context, namespace, serviceName, cont
 
 	return &KubernetesLogSource{
 		clientset:     clientset,
+		fuse:          fuse,
 		namespace:     namespace,
 		logStream:     cls,
 		podName:       pod.Name,
@@ -78,7 +89,27 @@ func createKubernetesLogSource(ctx context.Context, namespace, serviceName, cont
 	}
 }
 
+// getContainerLogStream opens a log stream, retrying with exponential backoff.
 func getContainerLogStream(ctx context.Context, namespace, podName, containerName string, clientset *kubernetes.Clientset) (containerLogStream, error) {
+	var cls containerLogStream
+	var streamErr error
+	err := wait.ExponentialBackoffWithContext(ctx, logStreamBackoff, func(ctx context.Context) (bool, error) {
+		cls, streamErr = openContainerLogStream(ctx, namespace, podName, containerName, clientset)
+		if streamErr != nil {
+			slog.Warn("Failed to open log stream", "pod", podName, "container", containerName, "error", streamErr)
+		}
+		return streamErr == nil, nil
+	})
+	if ctx.Err() != nil {
+		return containerLogStream{}, ctx.Err()
+	}
+	if err != nil {
+		return containerLogStream{}, fmt.Errorf("giving up after %d attempts: %v", logStreamBackoff.Steps, streamErr)
+	}
+	return cls, nil
+}
+
+func openContainerLogStream(ctx context.Context, namespace, podName, containerName string, clientset *kubernetes.Clientset) (containerLogStream, error) {
 	logOptions := &corev1.PodLogOptions{
 		Follow:    true,
 		TailLines: ptr.To(int64(10)), // Start with last 10 lines
@@ -89,13 +120,17 @@ func getContainerLogStream(ctx context.Context, namespace, podName, containerNam
 	for {
 		pod, err := clientset.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
 		if err != nil {
-			continue
+			return containerLogStream{}, fmt.Errorf("failed to get pod %s in namespace %s: %v", podName, namespace, err)
 		}
 		if pod.Status.Phase == corev1.PodRunning {
 			break
 		}
 		slog.Info("Waiting for pod to be running", "pod", podName, "phase", pod.Status.Phase)
-		time.Sleep(5 * time.Second)
+		select {
+		case <-ctx.Done():
+			return containerLogStream{}, ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
 	}
 
 	// Create log stream
@@ -273,6 +308,9 @@ func (s *KubernetesLogSource) initializeLogStream(ctx context.Context) error {
 	}
 	newStream, err := getContainerLogStream(ctx, s.namespace, s.podName, s.containerName, s.clientset)
 	if err != nil {
+		if ctx.Err() == nil {
+			s.fuse.Store(true) // Signal the watchdog
+		}
 		return fmt.Errorf("failed to initialize log stream for pod %s container %s: %v", s.podName, s.containerName, err)
 	}
 	s.logStream = newStream
@@ -339,6 +377,7 @@ func (s *KubernetesLogSource) RemoteAddr() string {
 type kubernetesLogSourceFactory struct {
 	LogSourceFactoryDefaults
 	clientset      *kubernetes.Clientset
+	fuse           *atomic.Bool
 	namespace      string
 	podName        string
 	serviceName    string
@@ -387,6 +426,9 @@ func (f *kubernetesLogSourceFactory) New(ctx context.Context) ([]LogSourceCloser
 	}
 	slog.Info("Found pods to read logs from", "count", len(pods))
 
+	// Use a new fuse on each reload so that previous log sources cannot blow it.
+	f.fuse = &atomic.Bool{}
+
 	var logSources []LogSourceCloser
 	var logSourcesChan = make(chan LogSourceCloser)
 	var wg sync.WaitGroup
@@ -396,7 +438,7 @@ func (f *kubernetesLogSourceFactory) New(ctx context.Context) ([]LogSourceCloser
 		watchedPods = append(watchedPods, pod.Name)
 		go func(pod corev1.Pod) {
 			defer wg.Done()
-			srcs := NewKubernetesLogSource(ctx, namespace, f.serviceName, f.containerName, pod, clientset)
+			srcs := NewKubernetesLogSource(ctx, namespace, f.serviceName, f.containerName, pod, clientset, f.fuse)
 			for _, src := range srcs {
 				logSourcesChan <- src
 			}
@@ -424,6 +466,11 @@ func (f *kubernetesLogSourceFactory) Watchdog(ctx context.Context) bool {
 		slog.Error("Kubernetes watchdog: failed to get log targets", "error", err)
 		// do not restart exporter if we cannot get log targets as this might be a transient error
 		return false
+	}
+
+	if f.fuse != nil && f.fuse.Load() {
+		slog.Warn("Kubernetes watchdog: failed to reopen log stream")
+		return true
 	}
 
 	var currentPodNames []string
